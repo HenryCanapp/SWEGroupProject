@@ -52,9 +52,11 @@ alter table public.events_habits enable row level security;
 alter table public.task_completions enable row level security;
 revoke all on public.task_completions from public, anon, authenticated;
 
+drop function if exists public.complete_event_habit_occurrence(bigint, date);
 create or replace function public.complete_event_habit_occurrence(
   p_event_habit_id bigint,
-  p_occurrence_date date
+  p_occurrence_date date,
+  p_is_overdue boolean default false
 )
 returns integer
 language plpgsql
@@ -140,6 +142,9 @@ begin
     when 4 then 30
     when 5 then 40
   end;
+  if p_is_overdue then
+    points := ceil(points::numeric / 2)::integer;
+  end if;
 
   insert into public.task_completions (
     user_id, event_habit_id, occurrence_date, points_awarded
@@ -181,9 +186,9 @@ as $$
     and completion.occurrence_date between p_start_date and p_end_date;
 $$;
 
-revoke all on function public.complete_event_habit_occurrence(bigint, date) from public, anon;
+revoke all on function public.complete_event_habit_occurrence(bigint, date, boolean) from public, anon;
 revoke all on function public.get_event_habit_completions(date, date) from public, anon;
-grant execute on function public.complete_event_habit_occurrence(bigint, date) to authenticated;
+grant execute on function public.complete_event_habit_occurrence(bigint, date, boolean) to authenticated;
 grant execute on function public.get_event_habit_completions(date, date) to authenticated;
 
 grant select, insert, update on public.profiles to authenticated;

@@ -35,7 +35,7 @@ import {
 import type { EventHabitCompletion } from '@/lib/database';
 import { ScreenSwipe } from '@/components/screen-swipe';
 import { IMPORTANCE_POINTS } from '@/lib/points';
-import { occurrenceKey } from '@/lib/event-habit-occurrences';
+import { isOccurrencePastDue, occurrenceKey } from '@/lib/event-habit-occurrences';
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DATE_REFRESH_MS = 60 * 1000;
@@ -230,7 +230,6 @@ export default function EventsAndHabitsPage() {
     }, [])
   );
 
-  const todayKey = formatDate(currentDate);
   const completedKeys = useMemo(
     () =>
       new Set(
@@ -246,8 +245,8 @@ export default function EventsAndHabitsPage() {
       const matchesFilter = filter === 'all' || record.type === filter;
       const isPastCompletedEvent =
         record.type === 'event' &&
-        record.date < todayKey &&
-        completedKeys.has(occurrenceKey(record.id, record.date));
+        completedKeys.has(occurrenceKey(record.id, record.date)) &&
+        isOccurrencePastDue(record, currentDate);
       const matchesSearch =
         !normalizedSearch ||
         [record.title, record.location, record.details].some((value) =>
@@ -256,7 +255,7 @@ export default function EventsAndHabitsPage() {
 
       return matchesFilter && matchesSearch && !isPastCompletedEvent;
     });
-  }, [completedKeys, filter, records, search, todayKey]);
+  }, [completedKeys, currentDate, filter, records, search]);
 
   const updateDraft = (changes: Partial<typeof draft>) => {
     setDraft((current) => ({ ...current, ...changes }));

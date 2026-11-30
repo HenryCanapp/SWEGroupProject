@@ -237,7 +237,8 @@ export async function getEventHabitPointsCompletions(
 
 export async function completeEventHabitOccurrence(
   eventHabitId: number,
-  occurrenceDate: string
+  occurrenceDate: string,
+  isOverdue = false
 ): Promise<number> {
   const user = await getCurrentUser();
   if (!user) {
@@ -247,6 +248,7 @@ export async function completeEventHabitOccurrence(
   const { data, error } = await supabase.rpc('complete_event_habit_occurrence', {
     p_event_habit_id: eventHabitId,
     p_occurrence_date: occurrenceDate,
+    p_is_overdue: isOverdue,
   });
   checkError(error);
   return data ?? 0;
@@ -464,7 +466,8 @@ export async function getEventHabitCompletions(): Promise<EventHabitCompletion[]
 
 export async function markEventHabitCompleteMany(
   eventHabitId: number,
-  occurrenceDates: string[]
+  occurrenceDates: string[],
+  overdueDates: string[] = []
 ): Promise<number> {
   if (!occurrenceDates.length) {
     return 0;
@@ -476,8 +479,13 @@ export async function markEventHabitCompleteMany(
   }
 
   let pointsAwarded = 0;
+  const overdueDateSet = new Set(overdueDates);
   for (const occurrenceDate of occurrenceDates) {
-    pointsAwarded += await completeEventHabitOccurrence(eventHabitId, occurrenceDate);
+    pointsAwarded += await completeEventHabitOccurrence(
+      eventHabitId,
+      occurrenceDate,
+      overdueDateSet.has(occurrenceDate)
+    );
   }
 
   const { error } = await supabase.from('event_habit_completions').upsert(
@@ -512,6 +520,14 @@ export async function undoEventHabitCompletions(
   checkError(error);
 }
 
-export async function markEventHabitComplete(eventHabitId: number, occurrenceDate: string) {
-  await markEventHabitCompleteMany(eventHabitId, [occurrenceDate]);
+export async function markEventHabitComplete(
+  eventHabitId: number,
+  occurrenceDate: string,
+  isOverdue = false
+) {
+  await markEventHabitCompleteMany(
+    eventHabitId,
+    [occurrenceDate],
+    isOverdue ? [occurrenceDate] : []
+  );
 }

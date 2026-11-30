@@ -194,11 +194,17 @@ export default function HomePage() {
     [records, completedKeys, currentDate]
   );
   const completedItems = groupHabitOccurrences(
-    occurrences.filter((item) => item.date >= todayKey && isCompleted(item))
+    occurrences.filter(
+      (item) => isCompleted(item) && !isOccurrencePastDue(item, currentDate)
+    )
   );
   const completedDatesByHabit = new Map<number, string[]>();
   occurrences.forEach((item) => {
-    if (item.type === 'habit' && item.date >= todayKey && isCompleted(item)) {
+    if (
+      item.type === 'habit' &&
+      isCompleted(item) &&
+      !isOccurrencePastDue(item, currentDate)
+    ) {
       completedDatesByHabit.set(item.id, [...(completedDatesByHabit.get(item.id) ?? []), item.date]);
     }
   });
@@ -215,7 +221,10 @@ export default function HomePage() {
     setPointsEarned(null);
     setCompletions((current) => [...current, ...added]);
     try {
-      const awarded = await markEventHabitCompleteMany(item.id, dates);
+      const overdueDates = dates.filter((date) =>
+        isOccurrencePastDue({ ...item, date }, currentDate)
+      );
+      const awarded = await markEventHabitCompleteMany(item.id, dates, overdueDates);
       setPointsEarned(awarded);
       setLoadError('');
     } catch (error: unknown) {
