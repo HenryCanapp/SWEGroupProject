@@ -135,6 +135,35 @@ export default function HomePage() {
       ),
     [completions]
   );
+  const eventReminderNotifications = useMemo(() => {
+    if (currentDate.getHours() < 9) {
+      return [];
+    }
+
+    return records
+      .flatMap((record) => {
+        if (record.type !== 'event' || completedKeys.has(occurrenceKey(record.id, record.date))) {
+          return [];
+        }
+
+        const daysUntil = getCalendarDaysUntil(record.date, currentDate);
+        if (daysUntil === null || daysUntil < 0 || daysUntil > record.importance) {
+          return [];
+        }
+
+        return [
+          {
+            id: occurrenceKey(record.id, record.date),
+            daysUntil,
+            message:
+              daysUntil === 0
+                ? `Procrastination Alert! Upcoming assignment ${record.title} due today!`
+                : `Procrastination Alert! Upcoming assignment ${record.title} due in ${daysUntil} days!`,
+          },
+        ];
+      })
+      .sort((first, second) => first.daysUntil - second.daysUntil);
+  }, [completedKeys, currentDate, records]);
   const isCompleted = (item: EventHabitOccurrence) =>
     completedKeys.has(occurrenceKey(item.id, item.date));
   const recordsById = useMemo(
@@ -275,7 +304,9 @@ export default function HomePage() {
                   (notification) =>
                     notification.notification_type === 'friend_request' &&
                     notification.request_status === 'pending'
-                ) ? <View style={styles.notificationDot} /> : null}
+                ) || eventReminderNotifications.length > 0 ? (
+                  <View style={styles.notificationDot} />
+                ) : null}
               </Pressable>
             </View>
 
@@ -393,7 +424,9 @@ export default function HomePage() {
               <View style={styles.notificationHeader}>
                 <View>
                   <Text style={styles.notificationTitle}>Notifications</Text>
-                  <Text style={styles.notificationSubtitle}>Your 15 most recent updates</Text>
+                  <Text style={styles.notificationSubtitle}>
+                    Daily event reminders and your 15 most recent updates
+                  </Text>
                 </View>
                 <Pressable
                   accessibilityRole="button"
@@ -413,6 +446,12 @@ export default function HomePage() {
                 showsVerticalScrollIndicator
                 keyboardShouldPersistTaps="handled"
               >
+                {eventReminderNotifications.map((reminder) => (
+                  <View key={reminder.id} style={styles.eventReminderRow}>
+                    <Text style={styles.eventReminderMessage}>{reminder.message}</Text>
+                    <Text style={styles.notificationTime}>Daily reminder · 9:00 AM</Text>
+                  </View>
+                ))}
                 {notifications.map((notification) => {
                   const actorName =
                     notification.actor_display_name || notification.actor_username;
@@ -472,7 +511,9 @@ export default function HomePage() {
                     </View>
                   );
                 })}
-                {notifications.length === 0 && !notificationError ? (
+                {notifications.length === 0 &&
+                eventReminderNotifications.length === 0 &&
+                !notificationError ? (
                   <Text style={styles.noNotifications}>You’re all caught up.</Text>
                 ) : null}
               </ScrollView>
@@ -612,6 +653,17 @@ function overdueItemKey(overdue: OverdueItem) {
 function parseDateKey(value: string) {
   const [year, month, day] = value.split('-').map(Number);
   return new Date(year, month - 1, day);
+}
+
+function getCalendarDaysUntil(value: string, from: Date) {
+  const dueDate = parseDateKey(value);
+  if (formatDate(dueDate) !== value) {
+    return null;
+  }
+
+  const dueDay = Date.UTC(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
+  const currentDay = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  return Math.round((dueDay - currentDay) / 86400000);
 }
 
 function formatShortDate(value: string) {
@@ -928,6 +980,17 @@ const styles = StyleSheet.create({
   notificationMessage: {
     color: '#111827',
     fontSize: 14,
+    lineHeight: 20,
+  },
+  eventReminderRow: {
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#e5e7eb',
+  },
+  eventReminderMessage: {
+    color: '#b45309',
+    fontSize: 14,
+    fontWeight: '600',
     lineHeight: 20,
   },
   notificationTime: {
