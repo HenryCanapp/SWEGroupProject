@@ -708,6 +708,7 @@ const styles = StyleSheet.create({
   },
   bellIcon: {
     fontSize: 22,
+    transform: [{ translateY: -2 }],
   },
   notificationDot: {
     position: 'absolute',
@@ -939,6 +940,7 @@ const styles = StyleSheet.create({
     color: '#4b5563',
     fontSize: 25,
     lineHeight: 28,
+    transform: [{ translateY: -2 }],
   },
   notificationList: {
     flexShrink: 1,
