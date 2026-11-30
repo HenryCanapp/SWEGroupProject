@@ -96,6 +96,26 @@ export type PointChallengeRecord = {
   ends_at: string | null;
 };
 
+export type CourseSearchRecord = {
+  course_id: number;
+  course_code: string;
+  is_enrolled: boolean;
+};
+
+export type UserCourseRecord = {
+  course_id: number;
+  course_code: string;
+  classmate_count: number;
+  enrolled_at: string;
+};
+
+export type CourseClassmateRecord = Pick<
+  ProfileRecord,
+  'user_id' | 'username' | 'display_name' | 'avatar_uri'
+> & {
+  relationship_status: SearchableProfileRecord['relationship_status'];
+};
+
 function checkError(error: { message: string } | null) {
   if (error) {
     throw new Error(error.message);
@@ -443,6 +463,54 @@ export async function saveProfile(input: ProfileInput) {
     { onConflict: 'user_id' }
   );
   checkError(error);
+}
+
+export async function searchCourses(searchTerm: string): Promise<CourseSearchRecord[]> {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error('Cannot search courses without a logged-in user.');
+  }
+
+  const { data, error } = await supabase.rpc('search_courses', { search_term: searchTerm });
+  checkError(error);
+  return data ?? [];
+}
+
+export async function getMyCourses(): Promise<UserCourseRecord[]> {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error('Cannot load courses without a logged-in user.');
+  }
+
+  const { data, error } = await supabase.rpc('get_my_courses');
+  checkError(error);
+  return data ?? [];
+}
+
+export async function joinOrCreateCourse(courseCode: string): Promise<number> {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error('Cannot join a course without a logged-in user.');
+  }
+
+  const { data, error } = await supabase.rpc('join_or_create_course', {
+    course_code: courseCode,
+  });
+  checkError(error);
+  return data;
+}
+
+export async function getCourseClassmates(courseId: number): Promise<CourseClassmateRecord[]> {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error('Cannot load classmates without a logged-in user.');
+  }
+
+  const { data, error } = await supabase.rpc('get_course_classmates', {
+    course_id: courseId,
+  });
+  checkError(error);
+  return data ?? [];
 }
 
 export type EventHabitCompletion = {
