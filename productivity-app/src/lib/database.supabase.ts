@@ -358,7 +358,7 @@ export async function getFriends(): Promise<FriendRecord[]> {
     throw new Error('Cannot load friends without a logged-in user.');
   }
 
-  const { data, error } = await supabase.rpc('get_friends');
+  const { data, error } = await supabase.rpc('get_weekly_friends');
   checkError(error);
   return data ?? [];
 }

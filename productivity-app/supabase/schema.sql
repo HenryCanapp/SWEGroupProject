@@ -285,6 +285,48 @@ create policy "Users can update their completions" on public.event_habit_complet
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
 
+create or replace function public.get_weekly_friends()
+returns table (
+  user_id uuid,
+  username text,
+  display_name text,
+  avatar_uri text,
+  points integer,
+  is_self boolean
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with week_window as (
+    select date_trunc('week', now() + interval '1 day') - interval '1 day' as starts_at
+  )
+  select
+    friend.user_id,
+    friend.username,
+    friend.display_name,
+    friend.avatar_uri,
+    coalesce(sum(completion.points_awarded), 0)::integer as points,
+    friend.is_self
+  from public.get_friends() as friend
+  cross join week_window
+  left join public.task_completions as completion
+    on completion.user_id = friend.user_id
+    and completion.completed_at >= week_window.starts_at
+    and completion.completed_at < now()
+  group by
+    friend.user_id,
+    friend.username,
+    friend.display_name,
+    friend.avatar_uri,
+    friend.is_self
+  order by points desc, friend.username;
+$$;
+
+revoke all on function public.get_weekly_friends() from public, anon;
+grant execute on function public.get_weekly_friends() to authenticated;
+
 create table if not exists public.point_challenges (
   id uuid primary key default gen_random_uuid(),
   challenger_id uuid not null references auth.users (id) on delete cascade,
@@ -344,11 +386,15 @@ begin
   if exists (
     select 1
     from public.point_challenges as existing_challenge
-    where existing_challenge.challenger_id = authenticated_user_id
-      and existing_challenge.challenged_id = challenged_user_id
+    where (
+        (existing_challenge.challenger_id = authenticated_user_id
+          and existing_challenge.challenged_id = challenged_user_id)
+        or (existing_challenge.challenger_id = challenged_user_id
+          and existing_challenge.challenged_id = authenticated_user_id)
+      )
       and (
         existing_challenge.status = 'pending'
-        or existing_challenge.ends_at > now()
+        or (existing_challenge.status = 'active' and existing_challenge.ends_at > now())
       )
   ) then
     raise exception 'There is already an open challenge for this friend.';

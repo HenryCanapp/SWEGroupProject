@@ -292,8 +292,10 @@ export default function SocialPage() {
                   {visibleFriends.map((friend, index) => {
                     const hasChallenge = challenges.some(
                       (challenge) =>
-                        challenge.challenger_id === currentUserId &&
-                        challenge.challenged_id === friend.user_id &&
+                        ((challenge.challenger_id === currentUserId &&
+                          challenge.challenged_id === friend.user_id) ||
+                          (challenge.challenger_id === friend.user_id &&
+                            challenge.challenged_id === currentUserId)) &&
                         (challenge.status === 'pending' || challenge.status === 'active')
                     );
                     return (
@@ -342,12 +344,6 @@ export default function SocialPage() {
                               @{friend.username}
                             </Text>
                           </View>
-                          <View style={styles.pointsBlock}>
-                            <Text style={styles.points}>
-                              {friend.points.toLocaleString()}
-                            </Text>
-                            <Text style={styles.pointsLabel}>points</Text>
-                          </View>
                           {!friend.is_self ? (
                             <Pressable
                               accessibilityRole="button"
@@ -370,6 +366,12 @@ export default function SocialPage() {
                               </Text>
                             </Pressable>
                           ) : null}
+                          <View style={styles.pointsBlock}>
+                            <Text style={styles.points}>
+                              {friend.points.toLocaleString()}
+                            </Text>
+                            <Text style={styles.pointsLabel}>points</Text>
+                          </View>
                         </View>
                         {openFriendMenuId === friend.user_id ? (
                           <View style={styles.friendMenu}>
@@ -839,6 +841,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderTopWidth: 0,
     marginVertical: 4,
+    paddingRight: 12,
   },
   rank: {
     width: 14,
