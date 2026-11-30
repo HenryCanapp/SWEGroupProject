@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { TextInputInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 
@@ -16,10 +17,10 @@ export default function LoginScreen() {
   const [error, setError] = useState('');
   const [databaseReady, setDatabaseReady] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const emailRef = useRef<TextInput | null>(null);
-  const usernameRef = useRef<TextInput | null>(null);
-  const passwordRef = useRef<TextInput | null>(null);
-  const confirmPasswordRef = useRef<TextInput | null>(null);
+  const emailRef = useRef<TextInputInstance | null>(null);
+  const usernameRef = useRef<TextInputInstance | null>(null);
+  const passwordRef = useRef<TextInputInstance | null>(null);
+  const confirmPasswordRef = useRef<TextInputInstance | null>(null);
   const [screenOpacity] = useState(() => new Animated.Value(1));
 
   const transitionToHome = () =>

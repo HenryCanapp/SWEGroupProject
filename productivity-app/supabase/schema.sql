@@ -284,3 +284,191 @@ create policy "Users can update their completions" on public.event_habit_complet
   for update to authenticated
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
+
+create table if not exists public.point_challenges (
+  id uuid primary key default gen_random_uuid(),
+  challenger_id uuid not null references auth.users (id) on delete cascade,
+  challenged_id uuid not null references auth.users (id) on delete cascade,
+  target_points integer not null check (target_points between 1 and 1000000),
+  duration_days integer not null check (duration_days between 1 and 365),
+  status text not null default 'pending' check (status in ('pending', 'active', 'declined')),
+  created_at timestamptz not null default now(),
+  starts_at timestamptz,
+  ends_at timestamptz,
+  check (challenger_id <> challenged_id),
+  check ((status = 'active') = (starts_at is not null and ends_at is not null)),
+  check (ends_at is null or ends_at > starts_at)
+);
+
+create index if not exists point_challenges_challenger_created_idx
+  on public.point_challenges (challenger_id, created_at desc);
+create index if not exists point_challenges_challenged_created_idx
+  on public.point_challenges (challenged_id, created_at desc);
+
+alter table public.point_challenges enable row level security;
+revoke all on public.point_challenges from public, anon, authenticated;
+
+create or replace function public.create_point_challenge(
+  challenged_user_id uuid,
+  target_points integer,
+  duration_days integer
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  authenticated_user_id uuid := auth.uid();
+  created_challenge_id uuid;
+begin
+  if authenticated_user_id is null then
+    raise exception 'Authentication is required.';
+  end if;
+  if challenged_user_id = authenticated_user_id then
+    raise exception 'You cannot challenge yourself.';
+  end if;
+  if target_points not between 1 and 1000000 then
+    raise exception 'The point goal must be between 1 and 1,000,000.';
+  end if;
+  if duration_days not between 1 and 365 then
+    raise exception 'The timeframe must be between 1 and 365 days.';
+  end if;
+  if not exists (
+    select 1
+    from public.get_friends() as friend
+    where friend.user_id = challenged_user_id
+  ) then
+    raise exception 'Challenges can only be sent to friends.';
+  end if;
+  if exists (
+    select 1
+    from public.point_challenges as existing_challenge
+    where existing_challenge.challenger_id = authenticated_user_id
+      and existing_challenge.challenged_id = challenged_user_id
+      and (
+        existing_challenge.status = 'pending'
+        or existing_challenge.ends_at > now()
+      )
+  ) then
+    raise exception 'There is already an open challenge for this friend.';
+  end if;
+
+  insert into public.point_challenges (
+    challenger_id, challenged_id, target_points, duration_days
+  )
+  values (authenticated_user_id, challenged_user_id, target_points, duration_days)
+  returning id into created_challenge_id;
+
+  return created_challenge_id;
+end;
+$$;
+
+create or replace function public.respond_to_point_challenge(
+  challenge_id uuid,
+  accept_challenge boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  affected_rows integer;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication is required.';
+  end if;
+
+  update public.point_challenges as challenge
+  set
+    status = case when accept_challenge then 'active' else 'declined' end,
+    starts_at = case when accept_challenge then now() else null end,
+    ends_at = case
+      when accept_challenge then now() + make_interval(days => challenge.duration_days)
+      else null
+    end
+  where challenge.id = challenge_id
+    and challenge.challenged_id = auth.uid()
+    and challenge.status = 'pending';
+
+  get diagnostics affected_rows = row_count;
+  if affected_rows = 0 then
+    raise exception 'This challenge is no longer available.';
+  end if;
+end;
+$$;
+
+create or replace function public.get_point_challenges()
+returns table (
+  id uuid,
+  challenger_id uuid,
+  challenger_username text,
+  challenger_display_name text,
+  challenger_avatar_uri text,
+  challenged_id uuid,
+  challenged_username text,
+  challenged_display_name text,
+  challenged_avatar_uri text,
+  target_points integer,
+  duration_days integer,
+  current_points integer,
+  status text,
+  is_won boolean,
+  created_at timestamptz,
+  starts_at timestamptz,
+  ends_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select
+    challenge.id,
+    challenge.challenger_id,
+    challenger.username,
+    challenger.display_name,
+    challenger.avatar_uri,
+    challenge.challenged_id,
+    challenged.username,
+    challenged.display_name,
+    challenged.avatar_uri,
+    challenge.target_points,
+    challenge.duration_days,
+    progress.points,
+    case
+      when challenge.status = 'active' and challenge.ends_at <= now() then 'completed'
+      else challenge.status
+    end,
+    case
+      when challenge.status = 'active' and challenge.ends_at <= now()
+        then progress.points >= challenge.target_points
+      else null
+    end,
+    challenge.created_at,
+    challenge.starts_at,
+    challenge.ends_at
+  from public.point_challenges as challenge
+  join public.profiles as challenger on challenger.user_id = challenge.challenger_id
+  join public.profiles as challenged on challenged.user_id = challenge.challenged_id
+  cross join lateral (
+    select coalesce(sum(completion.points_awarded), 0)::integer as points
+    from public.task_completions as completion
+    where completion.user_id = challenge.challenged_id
+      and challenge.starts_at is not null
+      and completion.completed_at >= challenge.starts_at
+      and completion.completed_at < challenge.ends_at
+      and completion.completed_at <= now()
+  ) as progress
+  where challenge.challenger_id = (select auth.uid())
+    or challenge.challenged_id = (select auth.uid())
+  order by challenge.created_at desc;
+$$;
+
+revoke all on function public.create_point_challenge(uuid, integer, integer) from public, anon;
+revoke all on function public.respond_to_point_challenge(uuid, boolean) from public, anon;
+revoke all on function public.get_point_challenges() from public, anon;
+grant execute on function public.create_point_challenge(uuid, integer, integer) to authenticated;
+grant execute on function public.respond_to_point_challenge(uuid, boolean) to authenticated;
+grant execute on function public.get_point_challenges() to authenticated;
