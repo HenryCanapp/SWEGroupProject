@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 
@@ -121,82 +121,104 @@ export default function CalendarPage() {
     <ScreenSwipe>
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.container}>
-          <View style={styles.calendarCard}>
-            <View style={styles.calendarHeader}>
-              <Pressable onPress={goToPreviousMonth} style={styles.arrowButton}>
-                <Text style={styles.arrowText}>{'<'}</Text>
-              </Pressable>
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator
+          >
+            <View style={styles.calendarCard}>
+              <View style={styles.calendarHeader}>
+                <Pressable onPress={goToPreviousMonth} style={styles.arrowButton}>
+                  <Text style={styles.arrowText}>{'<'}</Text>
+                </Pressable>
 
-              <Text style={styles.monthText}>{`${monthName}, ${year}`}</Text>
+                <Text style={styles.monthText}>{`${monthName}, ${year}`}</Text>
 
-              <Pressable onPress={goToNextMonth} style={styles.arrowButton}>
-                <Text style={styles.arrowText}>{'>'}</Text>
-              </Pressable>
-            </View>
+                <Pressable onPress={goToNextMonth} style={styles.arrowButton}>
+                  <Text style={styles.arrowText}>{'>'}</Text>
+                </Pressable>
+              </View>
 
-            <View style={styles.weekRow}>
-              {dayLabels.map((label) => (
-                <Text key={label} style={styles.weekdayText}>{label}</Text>
-              ))}
-            </View>
+              <View style={styles.weekRow}>
+                {dayLabels.map((label) => (
+                  <Text key={label} style={styles.weekdayText}>{label}</Text>
+                ))}
+              </View>
 
-            <View style={styles.calendarGrid}>
-              {calendarDays.map((day, index) => {
-                const isSelected = formatDate(selectedDate) === formatDate(day.actualDate);
-                const isToday = formatDate(today) === formatDate(day.actualDate);
+              <View style={styles.calendarGrid}>
+                {calendarDays.map((day, index) => {
+                  const isSelected = formatDate(selectedDate) === formatDate(day.actualDate);
+                  const isToday = formatDate(today) === formatDate(day.actualDate);
 
-                const dayKey = formatDate(day.actualDate);
-                const itemsForDay = calendarItems.filter((item) => item.date === dayKey);
-                const hasEvent = itemsForDay.some((item) => item.type === 'event');
-                const hasHabit = itemsForDay.some((item) => item.type === 'habit');
+                  const dayKey = formatDate(day.actualDate);
+                  const itemsForDay = calendarItems.filter((item) => item.date === dayKey);
+                  const hasEvent = itemsForDay.some((item) => item.type === 'event');
+                  const hasHabit = itemsForDay.some((item) => item.type === 'habit');
 
-                return (
-                  <Pressable
-                    key={`${day.actualDate.toISOString()}-${index}`}
-                    onPress={() => handleDayPress(day.actualDate)}
-                    style={styles.dayCell}
-                  >
-                    <Text
-                      style={[
-                        styles.dayText,
-                        !day.isCurrentMonth && styles.otherMonthText,
-                        isSelected && styles.selectedText,
-                        isToday && styles.todayText,
-                      ]}
+                  return (
+                    <Pressable
+                      key={`${day.actualDate.toISOString()}-${index}`}
+                      onPress={() => handleDayPress(day.actualDate)}
+                      style={styles.dayCell}
                     >
-                      {day.value}
-                    </Text>
+                      <Text
+                        style={[
+                          styles.dayText,
+                          !day.isCurrentMonth && styles.otherMonthText,
+                          isSelected && styles.selectedText,
+                          isToday && styles.todayText,
+                        ]}
+                      >
+                        {day.value}
+                      </Text>
 
-                    {isSelected && <View style={styles.selectedCircle} />}
+                      {isSelected && <View style={styles.selectedCircle} />}
 
-                    {itemsForDay.length > 0 && (
-                      <View style={styles.dotRow}>
-                        {hasHabit && <View style={[styles.dot, styles.habitDot, hasEvent && styles.offsetHabitDot]} />}
-                        {hasEvent && <View style={[styles.dot, styles.eventDot, hasHabit && styles.offsetEventDot]} />}
-                      </View>
-                    )}
-                  </Pressable>
-                );
-              })}
+                      {itemsForDay.length > 0 && (
+                        <View style={styles.dotRow}>
+                          {hasHabit && (
+                            <View
+                              style={[
+                                styles.dot,
+                                styles.habitDot,
+                                hasEvent && styles.offsetHabitDot,
+                              ]}
+                            />
+                          )}
+                          {hasEvent && (
+                            <View
+                              style={[
+                                styles.dot,
+                                styles.eventDot,
+                                hasHabit && styles.offsetEventDot,
+                              ]}
+                            />
+                          )}
+                        </View>
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
-          </View>
 
-          <View style={styles.detailsCard}>
-            <Text style={styles.detailsTitle}>{selectedDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</Text>
-            {selectedItems.length > 0 ? (
-              selectedItems.map((item) => (
-                <View key={item.id} style={styles.itemRow}>
-                  <Text style={styles.itemType}>{item.type === 'event' ? 'Event' : 'Habit'}</Text>
-                  <Text style={styles.itemText}>{item.title}</Text>
-                  {item.time ? <Text style={styles.itemMeta}>{item.time}</Text> : null}
-                  {item.location ? <Text style={styles.itemMeta}>{item.location}</Text> : null}
-                  {item.details ? <Text style={styles.itemMeta}>{item.details}</Text> : null}
-                </View>
-              ))
-            ) : (
-              <Text style={styles.emptyText}>No events or habits for this day.</Text>
-            )}
-          </View>
+            <View style={styles.detailsCard}>
+              <Text style={styles.detailsTitle}>{selectedDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</Text>
+              {selectedItems.length > 0 ? (
+                selectedItems.map((item) => (
+                  <View key={item.id} style={styles.itemRow}>
+                    <Text style={styles.itemType}>{item.type === 'event' ? 'Event' : 'Habit'}</Text>
+                    <Text style={styles.itemText}>{item.title}</Text>
+                    {item.time ? <Text style={styles.itemMeta}>{item.time}</Text> : null}
+                    {item.location ? <Text style={styles.itemMeta}>{item.location}</Text> : null}
+                    {item.details ? <Text style={styles.itemMeta}>{item.details}</Text> : null}
+                  </View>
+                ))
+              ) : (
+                <Text style={styles.emptyText}>No events or habits for this day.</Text>
+              )}
+            </View>
+          </ScrollView>
 
           <BottomRibbon />
         </View>
@@ -213,7 +235,15 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     alignItems: 'center',
-    paddingBottom: 80,
+  },
+  scrollView: {
+    flex: 1,
+    width: '100%',
+  },
+  scrollContent: {
+    width: '100%',
+    alignItems: 'center',
+    paddingBottom: 90,
   },
   calendarHeader: {
     flexDirection: 'row',
