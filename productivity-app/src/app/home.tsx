@@ -16,13 +16,20 @@ import { BottomRibbon } from '@/components/bottom-ribbon';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { ScreenSwipe } from '@/components/screen-swipe';
 import {
+  completeEventHabitOccurrence,
   dismissEventHabitCompletions,
+  getFriendNotifications,
   getEventHabitCompletions,
   getEventHabits,
   isUserLoggedIn,
   markEventHabitCompleteMany,
+  respondToFriendRequest,
 } from '@/lib/database';
-import type { EventHabitCompletion, EventHabitRecord } from '@/lib/database';
+import type {
+  EventHabitCompletion,
+  EventHabitRecord,
+  FriendNotification,
+} from '@/lib/database';
 import {
   describeHabitSchedule,
   getEventHabitOccurrences,

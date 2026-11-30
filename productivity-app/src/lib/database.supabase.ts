@@ -28,7 +28,7 @@ export type EventHabitRecord = {
 
 export type EventHabitInput = Omit<EventHabitRecord, 'id' | 'user_id' | 'created_at'>;
 
-export type EventHabitCompletion = {
+export type EventHabitPointsCompletion = {
   event_habit_id: number;
   occurrence_date: string;
   points_awarded: number;
@@ -198,10 +198,10 @@ export async function getTasks() {
   return data ?? [];
 }
 
-export async function getEventHabitCompletions(
+export async function getEventHabitPointsCompletions(
   startDate: string,
   endDate: string
-): Promise<EventHabitCompletion[]> {
+): Promise<EventHabitPointsCompletion[]> {
   const user = await getCurrentUser();
   if (!user) {
     throw new Error('Cannot load completions without a logged-in user.');
