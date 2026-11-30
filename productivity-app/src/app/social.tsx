@@ -19,10 +19,14 @@ import { ScreenSwipe } from '@/components/screen-swipe';
 import {
   getFriends,
   getCurrentUser,
+  getPointChallenges,
+  createPointChallenge,
   removeFriend,
+  respondToPointChallenge,
   sendFriendRequest,
   searchProfiles,
   type FriendRecord,
+  type PointChallengeRecord,
   type SearchableProfileRecord,
 } from '@/lib/database';
 
@@ -30,9 +34,18 @@ const FRIENDS_LIMIT = 10;
 
 export default function SocialPage() {
   const [friends, setFriends] = useState<FriendRecord[]>([]);
+  const [challenges, setChallenges] = useState<PointChallengeRecord[]>([]);
+  const [currentUserId, setCurrentUserId] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [challengeError, setChallengeError] = useState('');
   const [isAddFriendVisible, setIsAddFriendVisible] = useState(false);
+  const [challengeFriend, setChallengeFriend] = useState<FriendRecord | null>(null);
+  const [challengePoints, setChallengePoints] = useState('100');
+  const [challengeDays, setChallengeDays] = useState('7');
+  const [challengeFormError, setChallengeFormError] = useState('');
+  const [isSendingChallenge, setIsSendingChallenge] = useState(false);
+  const [respondingToChallenge, setRespondingToChallenge] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState<SearchableProfileRecord[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -59,8 +72,21 @@ export default function SocialPage() {
           const profiles = await getFriends();
 
           if (isActive) {
+            setCurrentUserId(user.id);
             setFriends(profiles);
             setLoadError('');
+          }
+          try {
+            const userChallenges = await getPointChallenges();
+            if (isActive) {
+              setChallenges(userChallenges);
+              setChallengeError('');
+            }
+          } catch (error) {
+            console.error('Unable to load point challenges:', error);
+            if (isActive) {
+              setChallengeError('Unable to load challenges. Please try again.');
+            }
           }
         } catch (error) {
           console.error('Unable to load social friends:', error);
@@ -94,6 +120,13 @@ export default function SocialPage() {
   const visibleFriends = showAllFriends
     ? sortedFriends
     : sortedFriends.slice(0, FRIENDS_LIMIT);
+  const incomingChallenges = challenges.filter(
+    (challenge) => challenge.status === 'pending' && challenge.challenged_id === currentUserId
+  );
+  const activeChallenges = challenges.filter((challenge) => challenge.status === 'active');
+  const pastChallenges = challenges.filter(
+    (challenge) => challenge.status === 'completed' || challenge.status === 'declined'
+  );
 
   const openAddFriend = () => {
     setSearchTerm('');
@@ -161,6 +194,57 @@ export default function SocialPage() {
     }
   };
 
+  const openChallenge = (friend: FriendRecord) => {
+    setChallengeFriend(friend);
+    setChallengePoints('100');
+    setChallengeDays('7');
+    setChallengeFormError('');
+  };
+
+  const handleCreateChallenge = async () => {
+    const points = Number(challengePoints);
+    const days = Number(challengeDays);
+    if (!Number.isInteger(points) || points < 1 || points > 1000000) {
+      setChallengeFormError('Enter a point goal from 1 to 1,000,000.');
+      return;
+    }
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      setChallengeFormError('Enter a timeframe from 1 to 365 days.');
+      return;
+    }
+    if (!challengeFriend) {
+      return;
+    }
+
+    setIsSendingChallenge(true);
+    setChallengeFormError('');
+    try {
+      await createPointChallenge(challengeFriend.user_id, points, days);
+      setChallengeFriend(null);
+      setChallenges(await getPointChallenges());
+      setChallengeError('');
+    } catch (error) {
+      console.error('Unable to send point challenge:', error);
+      setChallengeFormError('Unable to send the challenge. Please try again.');
+    } finally {
+      setIsSendingChallenge(false);
+    }
+  };
+
+  const handleChallengeResponse = async (challenge: PointChallengeRecord, accept: boolean) => {
+    setRespondingToChallenge(challenge.id);
+    setChallengeError('');
+    try {
+      await respondToPointChallenge(challenge.id, accept);
+      setChallenges(await getPointChallenges());
+    } catch (error) {
+      console.error('Unable to respond to point challenge:', error);
+      setChallengeError('Unable to update this challenge. Please try again.');
+    } finally {
+      setRespondingToChallenge('');
+    }
+  };
+
   return (
     <ScreenSwipe>
       <SafeAreaView style={styles.safeArea}>
@@ -171,6 +255,15 @@ export default function SocialPage() {
           >
             <View style={styles.header}>
               <Text style={styles.title}>Friends</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add a friend"
+                onPress={openAddFriend}
+                style={({ pressed }) => [styles.addFriendIconButton, pressed && styles.pressed]}
+              >
+                <View style={styles.addFriendIconHorizontal} />
+                <View style={styles.addFriendIconVertical} />
+              </Pressable>
             </View>
 
             <View style={styles.leaderboardCard}>
@@ -196,70 +289,102 @@ export default function SocialPage() {
                 </View>
               ) : (
                 <>
-                  {visibleFriends.map((friend, index) => (
-                    <View key={friend.user_id}>
-                      <View
-                        style={[
-                          styles.friendRow,
-                          friend.is_self && styles.currentUserRow,
-                        ]}
-                      >
-                        <Text style={styles.rank}>{index + 1}</Text>
-                        <ProfileAvatar
-                          uri={friend.avatar_uri}
-                          name={friend.display_name || friend.username}
-                          size={44}
-                        />
-                        <View style={styles.friendInfo}>
-                          <Text
-                            style={[
-                              styles.displayName,
-                              friend.is_self && styles.currentUserName,
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {friend.display_name || friend.username}
-                            {friend.is_self ? ' (You)' : ''}
-                          </Text>
-                          <Text style={styles.username} numberOfLines={1}>
-                            @{friend.username}
-                          </Text>
+                  {visibleFriends.map((friend, index) => {
+                    const hasChallenge = challenges.some(
+                      (challenge) =>
+                        challenge.challenger_id === currentUserId &&
+                        challenge.challenged_id === friend.user_id &&
+                        (challenge.status === 'pending' || challenge.status === 'active')
+                    );
+                    return (
+                      <View key={friend.user_id}>
+                        <View
+                          style={[
+                            styles.friendRow,
+                            friend.is_self && styles.currentUserRow,
+                          ]}
+                        >
+                          <Text style={styles.rank}>{index + 1}</Text>
+                          <ProfileAvatar
+                            uri={friend.avatar_uri}
+                            name={friend.display_name || friend.username}
+                            size={40}
+                          />
+                          <View style={styles.friendInfo}>
+                            <View style={styles.nameLine}>
+                              <Text
+                                style={[
+                                  styles.displayName,
+                                  friend.is_self && styles.currentUserName,
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {friend.display_name || friend.username}
+                                {friend.is_self ? ' (You)' : ''}
+                              </Text>
+                              {!friend.is_self ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`More options for ${friend.display_name || friend.username}`}
+                                  accessibilityState={{ expanded: openFriendMenuId === friend.user_id }}
+                                  onPress={() =>
+                                    setOpenFriendMenuId((openId) =>
+                                      openId === friend.user_id ? '' : friend.user_id
+                                    )
+                                  }
+                                  style={styles.moreButton}
+                                >
+                                  <Text style={styles.moreButtonText}>•••</Text>
+                                </Pressable>
+                              ) : null}
+                            </View>
+                            <Text style={styles.username} numberOfLines={1}>
+                              @{friend.username}
+                            </Text>
+                          </View>
+                          <View style={styles.pointsBlock}>
+                            <Text style={styles.points}>
+                              {friend.points.toLocaleString()}
+                            </Text>
+                            <Text style={styles.pointsLabel}>points</Text>
+                          </View>
+                          {!friend.is_self ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={hasChallenge ? 'Challenged' : `Challenge ${friend.username}`}
+                              disabled={hasChallenge}
+                              onPress={() => openChallenge(friend)}
+                              style={[
+                                styles.challengeButton,
+                                hasChallenge && styles.challengedButton,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.challengeButtonText,
+                                  hasChallenge && styles.challengedButtonText,
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {hasChallenge ? 'Challenged' : 'Challenge'}
+                              </Text>
+                            </Pressable>
+                          ) : null}
                         </View>
-                        <View style={styles.pointsBlock}>
-                          <Text style={styles.points}>
-                            {friend.points.toLocaleString()}
-                          </Text>
-                          <Text style={styles.pointsLabel}>points</Text>
-                        </View>
-                        {!friend.is_self ? (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`More options for ${friend.display_name || friend.username}`}
-                            accessibilityState={{ expanded: openFriendMenuId === friend.user_id }}
-                            onPress={() =>
-                              setOpenFriendMenuId((openId) =>
-                                openId === friend.user_id ? '' : friend.user_id
-                              )
-                            }
-                            style={styles.moreButton}
-                          >
-                            <Text style={styles.moreButtonText}>•••</Text>
-                          </Pressable>
+                        {openFriendMenuId === friend.user_id ? (
+                          <View style={styles.friendMenu}>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => void handleUnfriend(friend)}
+                              style={styles.unfriendButton}
+                            >
+                              <Text style={styles.unfriendText}>Unfriend</Text>
+                            </Pressable>
+                          </View>
                         ) : null}
                       </View>
-                      {openFriendMenuId === friend.user_id ? (
-                        <View style={styles.friendMenu}>
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() => void handleUnfriend(friend)}
-                            style={styles.unfriendButton}
-                          >
-                            <Text style={styles.unfriendText}>Unfriend</Text>
-                          </Pressable>
-                        </View>
-                      ) : null}
-                    </View>
-                  ))}
+                    );
+                  })}
 
                   {sortedFriends.length > FRIENDS_LIMIT ? (
                     <Pressable
@@ -280,16 +405,69 @@ export default function SocialPage() {
               )}
             </View>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={openAddFriend}
-              style={({ pressed }) => [styles.addFriendButton, pressed && styles.pressed]}
-            >
-              <View style={styles.addIconCircle}>
-                <Text style={styles.addIcon}>+</Text>
+            {challengeError ? <Text style={styles.errorText}>{challengeError}</Text> : null}
+
+            {incomingChallenges.length > 0 ? (
+              <View style={styles.challengeSection}>
+                <Text style={styles.sectionTitle}>Challenge Requests</Text>
+                {incomingChallenges.map((challenge) => (
+                  <View key={challenge.id} style={styles.challengeCard}>
+                    <Text style={styles.challengeTitle}>
+                      {challenge.challenger_display_name || challenge.challenger_username} challenged you
+                    </Text>
+                    <Text style={styles.challengeDetails}>
+                      Earn {challenge.target_points.toLocaleString()} points in {challenge.duration_days} days
+                    </Text>
+                    <View style={styles.requestActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={respondingToChallenge === challenge.id}
+                        onPress={() => void handleChallengeResponse(challenge, true)}
+                        style={[styles.acceptChallengeButton, styles.requestAction]}
+                      >
+                        <Text style={styles.acceptChallengeText}>
+                          {respondingToChallenge === challenge.id ? 'Saving...' : 'Accept'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={respondingToChallenge === challenge.id}
+                        onPress={() => void handleChallengeResponse(challenge, false)}
+                        style={[styles.declineChallengeButton, styles.requestAction]}
+                      >
+                        <Text style={styles.declineChallengeText}>Decline</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ))}
               </View>
-              <Text style={styles.addFriendText}>Add Friend</Text>
-            </Pressable>
+            ) : null}
+
+            {activeChallenges.length > 0 ? (
+              <View style={styles.challengeSection}>
+                <Text style={styles.sectionTitle}>Active Challenges</Text>
+                {activeChallenges.map((challenge) => (
+                  <ChallengeSummary
+                    key={challenge.id}
+                    challenge={challenge}
+                    currentUserId={currentUserId}
+                  />
+                ))}
+              </View>
+            ) : null}
+
+            {pastChallenges.length > 0 ? (
+              <View style={styles.challengeSection}>
+                <Text style={styles.sectionTitle}>Past Challenges</Text>
+                {pastChallenges.map((challenge) => (
+                  <ChallengeSummary
+                    key={challenge.id}
+                    challenge={challenge}
+                    currentUserId={currentUserId}
+                  />
+                ))}
+              </View>
+            ) : null}
           </ScrollView>
 
           <BottomRibbon />
@@ -403,7 +581,140 @@ export default function SocialPage() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      <Modal
+        visible={challengeFriend !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setChallengeFriend(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <View style={styles.challengeModalHeading}>
+                <Text style={styles.modalTitle}>New challenge</Text>
+                <Text style={styles.modalSubtitle} numberOfLines={1}>
+                  For {challengeFriend?.display_name || challengeFriend?.username}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close challenge"
+                onPress={() => setChallengeFriend(null)}
+                style={styles.closeButton}
+              >
+                <Text style={styles.closeButtonText}>×</Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.inputLabel}>Point goal</Text>
+            <TextInput
+              accessibilityLabel="Challenge point goal"
+              value={challengePoints}
+              onChangeText={setChallengePoints}
+              keyboardType="number-pad"
+              placeholder="100"
+              style={styles.searchInput}
+            />
+            <Text style={styles.inputLabel}>Timeframe in days</Text>
+            <TextInput
+              accessibilityLabel="Challenge timeframe in days"
+              value={challengeDays}
+              onChangeText={setChallengeDays}
+              keyboardType="number-pad"
+              placeholder="7"
+              style={styles.searchInput}
+            />
+            {challengeFormError ? <Text style={styles.errorText}>{challengeFormError}</Text> : null}
+            <View style={styles.modalActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setChallengeFriend(null)}
+                style={[styles.modalActionButton, styles.cancelChallengeButton]}
+              >
+                <Text style={styles.cancelChallengeText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={isSendingChallenge}
+                onPress={() => void handleCreateChallenge()}
+                style={[styles.modalActionButton, styles.sendChallengeButton]}
+              >
+                <Text style={styles.sendChallengeText}>
+                  {isSendingChallenge ? 'Sending...' : 'Send challenge'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </ScreenSwipe>
+  );
+}
+
+function ChallengeSummary({
+  challenge,
+  currentUserId,
+}: {
+  challenge: PointChallengeRecord;
+  currentUserId: string;
+}) {
+  const challengerName = challenge.challenger_display_name || challenge.challenger_username;
+  const challengedName = challenge.challenged_display_name || challenge.challenged_username;
+  const didCurrentUserWin =
+    challenge.is_won === null
+      ? null
+      : challenge.challenged_id === currentUserId
+        ? challenge.is_won
+        : !challenge.is_won;
+  const progress = Math.min(challenge.current_points / challenge.target_points, 1);
+  const barColor =
+    challenge.status === 'completed'
+      ? didCurrentUserWin
+        ? '#16a34a'
+        : '#dc2626'
+      : challenge.status === 'declined'
+        ? '#9ca3af'
+        : progress >= 1
+          ? challenge.challenged_id === currentUserId
+            ? '#16a34a'
+            : '#dc2626'
+          : '#2563eb';
+  const statusText =
+    challenge.status === 'declined'
+      ? 'Declined'
+      : challenge.status === 'completed'
+        ? didCurrentUserWin
+          ? 'You won'
+          : 'You lost'
+        : challenge.ends_at
+          ? `Ends ${new Date(challenge.ends_at).toLocaleDateString()}`
+          : 'In progress';
+
+  return (
+    <View style={styles.challengeCard}>
+      <View style={[styles.challengeStatusBar, { backgroundColor: barColor }]} />
+      <View style={styles.challengeSummaryHeader}>
+        <Text style={styles.challengeTitle} numberOfLines={1}>
+          {challengerName} → {challengedName}
+        </Text>
+        <Text style={[styles.challengeOutcome, { color: barColor }]}>{statusText}</Text>
+      </View>
+      <Text style={styles.challengeDetails}>
+        {challengedName}: {challenge.current_points.toLocaleString()} / {challenge.target_points.toLocaleString()} points
+      </Text>
+      <View style={styles.progressTrack}>
+        <View
+          style={[styles.progressFill, { width: `${progress * 100}%`, backgroundColor: barColor }]}
+        />
+      </View>
+      <Text style={styles.challengeTimeframe}>
+        {challenge.duration_days} {challenge.duration_days === 1 ? 'day' : 'days'}
+      </Text>
+    </View>
   );
 }
 
@@ -424,7 +735,32 @@ const styles = StyleSheet.create({
   header: {
     width: '100%',
     maxWidth: 520,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 24,
+  },
+  addFriendIconButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
+    backgroundColor: '#111827',
+  },
+  addFriendIconHorizontal: {
+    position: 'absolute',
+    width: 18,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: '#ffffff',
+  },
+  addFriendIconVertical: {
+    position: 'absolute',
+    width: 2,
+    height: 18,
+    borderRadius: 1,
+    backgroundColor: '#ffffff',
   },
   title: {
     color: '#111827',
@@ -496,17 +832,16 @@ const styles = StyleSheet.create({
     minHeight: 70,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#e5e7eb',
-    gap: 12,
+    gap: 6,
   },
   currentUserRow: {
     backgroundColor: '#ecfdf3',
     borderRadius: 12,
     borderTopWidth: 0,
     marginVertical: 4,
-    paddingHorizontal: 10,
   },
   rank: {
-    width: 18,
+    width: 14,
     color: '#6b7280',
     fontSize: 14,
     fontWeight: '600',
@@ -516,7 +851,14 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  nameLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minWidth: 0,
+  },
   displayName: {
+    flex: 1,
+    minWidth: 0,
     color: '#111827',
     fontSize: 15,
     fontWeight: '600',
@@ -531,7 +873,7 @@ const styles = StyleSheet.create({
   },
   pointsBlock: {
     alignItems: 'flex-end',
-    minWidth: 55,
+    minWidth: 42,
   },
   points: {
     color: '#111827',
@@ -544,11 +886,11 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   moreButton: {
-    width: 30,
-    height: 40,
+    width: 24,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: -8,
+    marginLeft: 2,
   },
   moreButtonText: {
     color: '#6b7280',
@@ -592,35 +934,149 @@ const styles = StyleSheet.create({
     fontSize: 18,
     lineHeight: 18,
   },
-  addFriendButton: {
+  challengeButton: {
+    width: 72,
+    minHeight: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    backgroundColor: '#2563eb',
+    paddingHorizontal: 4,
+  },
+  challengeButtonText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  challengedButton: {
+    backgroundColor: '#fee2e2',
+  },
+  challengedButtonText: {
+    color: '#b91c1c',
+  },
+  challengeSection: {
     width: '100%',
     maxWidth: 520,
+    marginTop: 22,
+  },
+  challengeCard: {
+    overflow: 'hidden',
+    marginTop: 10,
+    borderRadius: 12,
+    backgroundColor: '#ffffff',
+    padding: 14,
+    shadowColor: '#111827',
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  challengeStatusBar: {
+    height: 5,
+    marginHorizontal: -14,
+    marginTop: -14,
+    marginBottom: 12,
+  },
+  challengeSummaryHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    minHeight: 68,
-    marginTop: 20,
-    borderRadius: 16,
-    backgroundColor: '#111827',
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  addIconCircle: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 17,
-    backgroundColor: '#ffffff',
-  },
-  addIcon: {
+  challengeTitle: {
+    flex: 1,
     color: '#111827',
-    fontSize: 27,
-    lineHeight: 30,
-    fontWeight: '400',
+    fontSize: 15,
+    fontWeight: '700',
   },
-  addFriendText: {
+  challengeOutcome: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  challengeDetails: {
+    color: '#4b5563',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 6,
+  },
+  progressTrack: {
+    height: 8,
+    overflow: 'hidden',
+    marginTop: 12,
+    borderRadius: 4,
+    backgroundColor: '#e5e7eb',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  challengeTimeframe: {
+    color: '#6b7280',
+    fontSize: 12,
+    marginTop: 7,
+  },
+  requestActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
+  requestAction: {
+    flex: 1,
+    alignItems: 'center',
+    borderRadius: 8,
+    paddingVertical: 10,
+  },
+  acceptChallengeButton: {
+    backgroundColor: '#dcfce7',
+  },
+  acceptChallengeText: {
+    color: '#166534',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  declineChallengeButton: {
+    backgroundColor: '#fef2f2',
+  },
+  declineChallengeText: {
+    color: '#b91c1c',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  challengeModalHeading: {
+    flex: 1,
+    minWidth: 0,
+  },
+  inputLabel: {
+    color: '#374151',
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 7,
+    marginTop: 8,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+  },
+  modalActionButton: {
+    flex: 1,
+    alignItems: 'center',
+    borderRadius: 10,
+    paddingVertical: 12,
+  },
+  cancelChallengeButton: {
+    backgroundColor: '#f3f4f6',
+  },
+  cancelChallengeText: {
+    color: '#374151',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  sendChallengeButton: {
+    backgroundColor: '#2563eb',
+  },
+  sendChallengeText: {
     color: '#ffffff',
-    fontSize: 17,
+    fontSize: 14,
     fontWeight: '700',
   },
   pressed: {

@@ -76,6 +76,26 @@ export type FriendRecord = Pick<
   is_self: boolean;
 };
 
+export type PointChallengeRecord = {
+  id: string;
+  challenger_id: string;
+  challenger_username: string;
+  challenger_display_name: string;
+  challenger_avatar_uri: string;
+  challenged_id: string;
+  challenged_username: string;
+  challenged_display_name: string;
+  challenged_avatar_uri: string;
+  target_points: number;
+  duration_days: number;
+  current_points: number;
+  status: 'pending' | 'active' | 'declined' | 'completed';
+  is_won: boolean | null;
+  created_at: string;
+  starts_at: string | null;
+  ends_at: string | null;
+};
+
 function checkError(error: { message: string } | null) {
   if (error) {
     throw new Error(error.message);
@@ -341,6 +361,39 @@ export async function getFriends(): Promise<FriendRecord[]> {
   const { data, error } = await supabase.rpc('get_friends');
   checkError(error);
   return data ?? [];
+}
+
+export async function getPointChallenges(): Promise<PointChallengeRecord[]> {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error('Cannot load challenges without a logged-in user.');
+  }
+
+  const { data, error } = await supabase.rpc('get_point_challenges');
+  checkError(error);
+  return data ?? [];
+}
+
+export async function createPointChallenge(
+  challengedUserId: string,
+  targetPoints: number,
+  durationDays: number
+) {
+  const { data, error } = await supabase.rpc('create_point_challenge', {
+    challenged_user_id: challengedUserId,
+    target_points: targetPoints,
+    duration_days: durationDays,
+  });
+  checkError(error);
+  return data;
+}
+
+export async function respondToPointChallenge(challengeId: string, accept: boolean) {
+  const { error } = await supabase.rpc('respond_to_point_challenge', {
+    challenge_id: challengeId,
+    accept_challenge: accept,
+  });
+  checkError(error);
 }
 
 export async function sendFriendRequest(userId: string) {
