@@ -17,14 +17,13 @@ import { useEventHabitPageState } from '@/components/event-habit-state';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { ScreenSwipe } from '@/components/screen-swipe';
 import {
-  completeEventHabitOccurrence,
-  dismissEventHabitCompletions,
   getFriendNotifications,
   getEventHabitCompletions,
   getEventHabits,
   isUserLoggedIn,
   markEventHabitCompleteMany,
   respondToFriendRequest,
+  undoEventHabitCompletions,
 } from '@/lib/database';
 import type {
   EventHabitCompletion,
@@ -50,9 +49,7 @@ export default function HomePage() {
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const [loadError, setLoadError] = useState('');
-  const [completionError, setCompletionError] = useState('');
-  const [completionPoints, setCompletionPoints] = useState<Record<string, number>>({});
-  const [pendingCompletions, setPendingCompletions] = useState<Record<string, boolean>>({});
+  const [pointsEarned, setPointsEarned] = useState<number | null>(null);
   const [notifications, setNotifications] = useState<FriendNotification[]>([]);
   const [notificationsVisible, setNotificationsVisible] = useState(false);
   const [notificationError, setNotificationError] = useState('');
@@ -104,7 +101,6 @@ export default function HomePage() {
           setCompletions(completedRows);
           setCurrentDate(new Date());
           setLoadError('');
-          setCompletionError('');
         }
       };
 
@@ -139,6 +135,35 @@ export default function HomePage() {
       ),
     [completions]
   );
+  const eventReminderNotifications = useMemo(() => {
+    if (currentDate.getHours() < 9) {
+      return [];
+    }
+
+    return records
+      .flatMap((record) => {
+        if (record.type !== 'event' || completedKeys.has(occurrenceKey(record.id, record.date))) {
+          return [];
+        }
+
+        const daysUntil = getCalendarDaysUntil(record.date, currentDate);
+        if (daysUntil === null || daysUntil < 0 || daysUntil > record.importance) {
+          return [];
+        }
+
+        return [
+          {
+            id: occurrenceKey(record.id, record.date),
+            daysUntil,
+            message:
+              daysUntil === 0
+                ? `Procrastination Alert! Upcoming assignment ${record.title} due today!`
+                : `Procrastination Alert! Upcoming assignment ${record.title} due in ${daysUntil} days!`,
+          },
+        ];
+      })
+      .sort((first, second) => first.daysUntil - second.daysUntil);
+  }, [completedKeys, currentDate, records]);
   const isCompleted = (item: EventHabitOccurrence) =>
     completedKeys.has(occurrenceKey(item.id, item.date));
   const recordsById = useMemo(
@@ -168,21 +193,12 @@ export default function HomePage() {
     () => getOverdueItems(records, completedKeys, currentDate),
     [records, completedKeys, currentDate]
   );
-  const dismissedKeys = useMemo(
-    () =>
-      new Set(
-        completions
-          .filter((completion) => completion.dismissed)
-          .map((completion) => occurrenceKey(completion.event_habit_id, completion.occurrence_date))
-      ),
-    [completions]
+  const completedItems = groupHabitOccurrences(
+    occurrences.filter((item) => item.date >= todayKey && isCompleted(item))
   );
-  const isShownAsCompleted = (item: EventHabitOccurrence) =>
-    isCompleted(item) && !dismissedKeys.has(occurrenceKey(item.id, item.date));
-  const completedItems = groupHabitOccurrences(occurrences.filter(isShownAsCompleted));
   const completedDatesByHabit = new Map<number, string[]>();
   occurrences.forEach((item) => {
-    if (item.type === 'habit' && isShownAsCompleted(item)) {
+    if (item.type === 'habit' && item.date >= todayKey && isCompleted(item)) {
       completedDatesByHabit.set(item.id, [...(completedDatesByHabit.get(item.id) ?? []), item.date]);
     }
   });
@@ -194,11 +210,13 @@ export default function HomePage() {
 
     const added = dates
       .filter((date) => !completedKeys.has(occurrenceKey(item.id, date)))
-      .map((date) => ({ event_habit_id: item.id, occurrence_date: date, dismissed: false }));
+      .map((date) => ({ event_habit_id: item.id, occurrence_date: date }));
     setPendingKey(occurrenceKey(item.id, item.date));
+    setPointsEarned(null);
     setCompletions((current) => [...current, ...added]);
     try {
-      await markEventHabitCompleteMany(item.id, dates);
+      const awarded = await markEventHabitCompleteMany(item.id, dates);
+      setPointsEarned(awarded);
       setLoadError('');
     } catch (error: unknown) {
       console.error('Unable to mark item complete:', error);
@@ -219,15 +237,14 @@ export default function HomePage() {
     const keys = new Set(dates.map((date) => occurrenceKey(item.id, date)));
     const previous = completions;
     setPendingKey(occurrenceKey(item.id, item.date));
+    setPointsEarned(null);
     setCompletions((current) =>
-      current.map((entry) =>
-        keys.has(occurrenceKey(entry.event_habit_id, entry.occurrence_date))
-          ? { ...entry, dismissed: true }
-          : entry
+      current.filter(
+        (entry) => !keys.has(occurrenceKey(entry.event_habit_id, entry.occurrence_date))
       )
     );
     try {
-      await dismissEventHabitCompletions(item.id, dates);
+      await undoEventHabitCompletions(item.id, dates);
       setLoadError('');
     } catch (error: unknown) {
       console.error('Unable to remove completed item:', error);
@@ -254,29 +271,6 @@ export default function HomePage() {
       setNotificationError('Unable to update this friend request. Please try again.');
     } finally {
       setRespondingToRequest('');
-    }
-  };
-
-  const handleCompleteOccurrence = async (item: EventHabitOccurrence) => {
-    const key = `${item.id}-${item.date}`;
-    if (completionPoints[key] !== undefined || pendingCompletions[key]) {
-      return;
-    }
-
-    setPendingCompletions((current) => ({ ...current, [key]: true }));
-    setCompletionError('');
-    try {
-      const pointsAwarded = await completeEventHabitOccurrence(item.id, item.date);
-      setCompletionPoints((current) => ({ ...current, [key]: pointsAwarded }));
-    } catch (error) {
-      console.error('Unable to complete scheduled item:', error);
-      setCompletionError('Unable to complete this item. Please try again.');
-    } finally {
-      setPendingCompletions((current) => {
-        const remaining = { ...current };
-        delete remaining[key];
-        return remaining;
-      });
     }
   };
 
@@ -310,12 +304,18 @@ export default function HomePage() {
                   (notification) =>
                     notification.notification_type === 'friend_request' &&
                     notification.request_status === 'pending'
-                ) ? <View style={styles.notificationDot} /> : null}
+                ) || eventReminderNotifications.length > 0 ? (
+                  <View style={styles.notificationDot} />
+                ) : null}
               </Pressable>
             </View>
 
             {loadError ? <Text style={styles.errorText}>{loadError}</Text> : null}
-            {completionError ? <Text style={styles.errorText}>{completionError}</Text> : null}
+            {pointsEarned !== null ? (
+              <Text style={styles.pointsEarnedText}>
+                You earned {pointsEarned} {pointsEarned === 1 ? 'point' : 'points'}!
+              </Text>
+            ) : null}
 
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Today</Text>
@@ -424,7 +424,9 @@ export default function HomePage() {
               <View style={styles.notificationHeader}>
                 <View>
                   <Text style={styles.notificationTitle}>Notifications</Text>
-                  <Text style={styles.notificationSubtitle}>Your 15 most recent updates</Text>
+                  <Text style={styles.notificationSubtitle}>
+                    Daily event reminders and your 15 most recent updates
+                  </Text>
                 </View>
                 <Pressable
                   accessibilityRole="button"
@@ -444,6 +446,12 @@ export default function HomePage() {
                 showsVerticalScrollIndicator
                 keyboardShouldPersistTaps="handled"
               >
+                {eventReminderNotifications.map((reminder) => (
+                  <View key={reminder.id} style={styles.eventReminderRow}>
+                    <Text style={styles.eventReminderMessage}>{reminder.message}</Text>
+                    <Text style={styles.notificationTime}>Daily reminder · 9:00 AM</Text>
+                  </View>
+                ))}
                 {notifications.map((notification) => {
                   const actorName =
                     notification.actor_display_name || notification.actor_username;
@@ -503,7 +511,9 @@ export default function HomePage() {
                     </View>
                   );
                 })}
-                {notifications.length === 0 && !notificationError ? (
+                {notifications.length === 0 &&
+                eventReminderNotifications.length === 0 &&
+                !notificationError ? (
                   <Text style={styles.noNotifications}>You’re all caught up.</Text>
                 ) : null}
               </ScrollView>
@@ -645,6 +655,17 @@ function parseDateKey(value: string) {
   return new Date(year, month - 1, day);
 }
 
+function getCalendarDaysUntil(value: string, from: Date) {
+  const dueDate = parseDateKey(value);
+  if (formatDate(dueDate) !== value) {
+    return null;
+  }
+
+  const dueDay = Date.UTC(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
+  const currentDay = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  return Math.round((dueDay - currentDay) / 86400000);
+}
+
 function formatShortDate(value: string) {
   const [year, month, day] = value.split('-').map(Number);
   return new Date(year, month - 1, day).toLocaleDateString(undefined, {
@@ -708,6 +729,7 @@ const styles = StyleSheet.create({
   },
   bellIcon: {
     fontSize: 22,
+    transform: [{ translateY: -2 }],
   },
   notificationDot: {
     position: 'absolute',
@@ -871,6 +893,7 @@ const styles = StyleSheet.create({
   },
   emptyText: { color: '#6b7280', fontSize: 15, paddingVertical: 8 },
   errorText: { color: '#b91c1c', fontSize: 14, marginBottom: 12 },
+  pointsEarnedText: { color: '#15803d', fontSize: 14, fontWeight: '600', marginBottom: 12 },
   addButton: {
     minHeight: 104,
     alignItems: 'center',
@@ -939,6 +962,7 @@ const styles = StyleSheet.create({
     color: '#4b5563',
     fontSize: 25,
     lineHeight: 28,
+    transform: [{ translateY: -2 }],
   },
   notificationList: {
     flexShrink: 1,
@@ -958,6 +982,17 @@ const styles = StyleSheet.create({
   notificationMessage: {
     color: '#111827',
     fontSize: 14,
+    lineHeight: 20,
+  },
+  eventReminderRow: {
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#e5e7eb',
+  },
+  eventReminderMessage: {
+    color: '#b45309',
+    fontSize: 14,
+    fontWeight: '600',
     lineHeight: 20,
   },
   notificationTime: {

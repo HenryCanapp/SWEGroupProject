@@ -446,7 +446,6 @@ export async function saveProfile(input: ProfileInput) {
 export type EventHabitCompletion = {
   event_habit_id: number;
   occurrence_date: string;
-  dismissed: boolean;
 };
 
 export async function getEventHabitCompletions(): Promise<EventHabitCompletion[]> {
@@ -457,20 +456,28 @@ export async function getEventHabitCompletions(): Promise<EventHabitCompletion[]
 
   const { data, error } = await supabase
     .from('event_habit_completions')
-    .select('event_habit_id, occurrence_date, dismissed')
+    .select('event_habit_id, occurrence_date')
     .eq('user_id', user.id);
   checkError(error);
   return data ?? [];
 }
 
-export async function markEventHabitCompleteMany(eventHabitId: number, occurrenceDates: string[]) {
+export async function markEventHabitCompleteMany(
+  eventHabitId: number,
+  occurrenceDates: string[]
+): Promise<number> {
   if (!occurrenceDates.length) {
-    return;
+    return 0;
   }
 
   const user = await getCurrentUser();
   if (!user) {
     throw new Error('Cannot complete an event or habit without a logged-in user.');
+  }
+
+  let pointsAwarded = 0;
+  for (const occurrenceDate of occurrenceDates) {
+    pointsAwarded += await completeEventHabitOccurrence(eventHabitId, occurrenceDate);
   }
 
   const { error } = await supabase.from('event_habit_completions').upsert(
@@ -482,9 +489,10 @@ export async function markEventHabitCompleteMany(eventHabitId: number, occurrenc
     { onConflict: 'event_habit_id,occurrence_date', ignoreDuplicates: true }
   );
   checkError(error);
+  return pointsAwarded;
 }
 
-export async function dismissEventHabitCompletions(
+export async function undoEventHabitCompletions(
   eventHabitId: number,
   occurrenceDates: string[]
 ) {
@@ -497,12 +505,10 @@ export async function dismissEventHabitCompletions(
     throw new Error('Cannot remove a completed item without a logged-in user.');
   }
 
-  const { error } = await supabase
-    .from('event_habit_completions')
-    .update({ dismissed: true })
-    .eq('user_id', user.id)
-    .eq('event_habit_id', eventHabitId)
-    .in('occurrence_date', occurrenceDates);
+  const { error } = await supabase.rpc('undo_event_habit_occurrences', {
+    p_event_habit_id: eventHabitId,
+    p_occurrence_dates: occurrenceDates,
+  });
   checkError(error);
 }
 

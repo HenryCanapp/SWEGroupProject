@@ -472,3 +472,50 @@ revoke all on function public.get_point_challenges() from public, anon;
 grant execute on function public.create_point_challenge(uuid, integer, integer) to authenticated;
 grant execute on function public.respond_to_point_challenge(uuid, boolean) to authenticated;
 grant execute on function public.get_point_challenges() to authenticated;
+
+create or replace function public.undo_event_habit_occurrences(
+  p_event_habit_id bigint,
+  p_occurrence_dates date[]
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  current_user_id uuid := auth.uid();
+begin
+  if current_user_id is null then
+    raise exception 'Authentication is required.';
+  end if;
+
+  if p_occurrence_dates is null or cardinality(p_occurrence_dates) = 0 then
+    return;
+  end if;
+
+  if not exists (
+    select 1
+    from public.events_habits as scheduled_item
+    where scheduled_item.id = p_event_habit_id
+      and scheduled_item.user_id = current_user_id
+  ) then
+    raise exception 'This scheduled item could not be found.';
+  end if;
+
+  delete from public.task_completions
+  where user_id = current_user_id
+    and event_habit_id = p_event_habit_id
+    and occurrence_date = any(p_occurrence_dates);
+
+  delete from public.event_habit_completions
+  where user_id = current_user_id
+    and event_habit_id = p_event_habit_id
+    and occurrence_date in (
+      select occurrence_date::text
+      from unnest(p_occurrence_dates) as dates(occurrence_date)
+    );
+end;
+$$;
+
+revoke all on function public.undo_event_habit_occurrences(bigint, date[]) from public, anon;
+grant execute on function public.undo_event_habit_occurrences(bigint, date[]) to authenticated;

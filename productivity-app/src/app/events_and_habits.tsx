@@ -1,4 +1,4 @@
-import { createElement, useCallback, useMemo, useState } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Alert,
@@ -27,14 +27,18 @@ import {
   EventHabitInput,
   EventHabitRecord,
   EventHabitType,
+  getEventHabitCompletions,
   getEventHabits,
   isUserLoggedIn,
   updateEventHabit,
 } from '@/lib/database';
+import type { EventHabitCompletion } from '@/lib/database';
 import { ScreenSwipe } from '@/components/screen-swipe';
 import { IMPORTANCE_POINTS } from '@/lib/points';
+import { occurrenceKey } from '@/lib/event-habit-occurrences';
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DATE_REFRESH_MS = 60 * 1000;
 const recurrenceOptions = [
   { label: 'Weekly', value: 'weekly' },
   { label: 'Every other week', value: 'biweekly' },
@@ -160,6 +164,8 @@ function PickerField({ value, mode, placeholder, onChange, invalid = false }: Pi
 export default function EventsAndHabitsPage() {
   const { width: windowWidth } = useWindowDimensions();
   const [records, setRecords] = useState<EventHabitRecord[]>([]);
+  const [completions, setCompletions] = useState<EventHabitCompletion[]>([]);
+  const [currentDate, setCurrentDate] = useState(() => new Date());
   const [error, setError] = useState('');
   const [requiredFieldsInvalid, setRequiredFieldsInvalid] = useState(false);
   const {
@@ -182,9 +188,18 @@ export default function EventsAndHabitsPage() {
   };
 
   const loadRecords = async () => {
-    const eventHabits = await getEventHabits();
+    const [eventHabits, completedOccurrences] = await Promise.all([
+      getEventHabits(),
+      getEventHabitCompletions(),
+    ]);
     setRecords(eventHabits);
+    setCompletions(completedOccurrences);
   };
+
+  useEffect(() => {
+    const clock = setInterval(() => setCurrentDate(new Date()), DATE_REFRESH_MS);
+    return () => clearInterval(clock);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -195,11 +210,13 @@ export default function EventsAndHabitsPage() {
             router.replace('/');
             return;
           }
-          return getEventHabits();
+          return Promise.all([getEventHabits(), getEventHabitCompletions()]);
         })
-        .then((eventHabits) => {
-          if (isMounted && eventHabits) {
-            setRecords(eventHabits);
+        .then((result) => {
+          if (isMounted && result) {
+            setRecords(result[0]);
+            setCompletions(result[1]);
+            setCurrentDate(new Date());
           }
         })
         .catch((loadError) => {
@@ -213,19 +230,33 @@ export default function EventsAndHabitsPage() {
     }, [])
   );
 
+  const todayKey = formatDate(currentDate);
+  const completedKeys = useMemo(
+    () =>
+      new Set(
+        completions.map((completion) =>
+          occurrenceKey(completion.event_habit_id, completion.occurrence_date)
+        )
+      ),
+    [completions]
+  );
   const filteredRecords = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
     return records.filter((record) => {
       const matchesFilter = filter === 'all' || record.type === filter;
+      const isPastCompletedEvent =
+        record.type === 'event' &&
+        record.date < todayKey &&
+        completedKeys.has(occurrenceKey(record.id, record.date));
       const matchesSearch =
         !normalizedSearch ||
         [record.title, record.location, record.details].some((value) =>
           value.toLowerCase().includes(normalizedSearch)
         );
 
-      return matchesFilter && matchesSearch;
+      return matchesFilter && matchesSearch && !isPastCompletedEvent;
     });
-  }, [filter, records, search]);
+  }, [completedKeys, filter, records, search, todayKey]);
 
   const updateDraft = (changes: Partial<typeof draft>) => {
     setDraft((current) => ({ ...current, ...changes }));
