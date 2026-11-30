@@ -16,21 +16,29 @@ import { BottomRibbon } from '@/components/bottom-ribbon';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { ScreenSwipe } from '@/components/screen-swipe';
 import {
-  getEventHabits,
+  dismissEventHabitCompletions,
   getEventHabitCompletions,
-  getFriendNotifications,
-  completeEventHabitOccurrence,
+  getEventHabits,
   isUserLoggedIn,
-  respondToFriendRequest,
-  type EventHabitRecord,
-  type FriendNotification,
+  markEventHabitCompleteMany,
 } from '@/lib/database';
-import { getEventHabitOccurrences } from '@/lib/event-habit-occurrences';
-import type { EventHabitOccurrence } from '@/lib/event-habit-occurrences';
-import { IMPORTANCE_POINTS } from '@/lib/points';
+import type { EventHabitCompletion, EventHabitRecord } from '@/lib/database';
+import {
+  describeHabitSchedule,
+  getEventHabitOccurrences,
+  getOverdueItems,
+  groupHabitOccurrences,
+  isOccurrencePastDue,
+  occurrenceKey,
+} from '@/lib/event-habit-occurrences';
+import type { EventHabitOccurrence, OverdueItem } from '@/lib/event-habit-occurrences';
+
+const CLOCK_REFRESH_MS = 60 * 1000;
 
 export default function HomePage() {
   const [records, setRecords] = useState<EventHabitRecord[]>([]);
+  const [completions, setCompletions] = useState<EventHabitCompletion[]>([]);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const [loadError, setLoadError] = useState('');
   const [completionError, setCompletionError] = useState('');
@@ -78,24 +86,14 @@ export default function HomePage() {
           return;
         }
 
-        const today = new Date();
-        const todayKey = formatDate(today);
-        const endKey = formatDate(addDays(today, 7));
-        const [eventHabits, completions] = await Promise.all([
+        const [eventHabits, completedRows] = await Promise.all([
           getEventHabits(),
-          getEventHabitCompletions(todayKey, endKey),
+          getEventHabitCompletions(),
         ]);
         if (isActive) {
           setRecords(eventHabits);
-          setCompletionPoints(
-            Object.fromEntries(
-              completions.map((completion) => [
-                `${completion.event_habit_id}-${completion.occurrence_date}`,
-                completion.points_awarded,
-              ])
-            )
-          );
-          setCurrentDate(today);
+          setCompletions(completedRows);
+          setCurrentDate(new Date());
           setLoadError('');
           setCompletionError('');
         }
@@ -109,20 +107,127 @@ export default function HomePage() {
       });
       void loadNotifications();
 
+      const clock = setInterval(() => setCurrentDate(new Date()), CLOCK_REFRESH_MS);
+
       return () => {
         isActive = false;
+        clearInterval(clock);
       };
     }, [loadNotifications])
   );
 
   const todayKey = formatDate(currentDate);
-  const upcomingEnd = addDays(currentDate, 7);
-  const occurrences = useMemo(
-    () => getEventHabitOccurrences(records, currentDate, upcomingEnd),
-    [currentDate, records, upcomingEnd]
+  const occurrences = useMemo(() => {
+    const today = parseDateKey(todayKey);
+    return getEventHabitOccurrences(records, addDays(today, -7), addDays(today, 7));
+  }, [records, todayKey]);
+  const completedKeys = useMemo(
+    () =>
+      new Set(
+        completions.map((completion) =>
+          occurrenceKey(completion.event_habit_id, completion.occurrence_date)
+        )
+      ),
+    [completions]
   );
-  const todayItems = occurrences.filter((item) => item.date === todayKey);
-  const upcomingItems = occurrences.filter((item) => item.date > todayKey);
+  const isCompleted = (item: EventHabitOccurrence) =>
+    completedKeys.has(occurrenceKey(item.id, item.date));
+  const recordsById = useMemo(
+    () => new Map(records.map((record) => [record.id, record])),
+    [records]
+  );
+  const scheduleFor = (item: EventHabitOccurrence) => {
+    const record = recordsById.get(item.id);
+    return item.type === 'habit' && record ? describeHabitSchedule(record) : undefined;
+  };
+  const openOccurrences = occurrences.filter(
+    (item) =>
+      item.date >= todayKey && !isCompleted(item) && !isOccurrencePastDue(item, currentDate)
+  );
+  const todayItems = groupHabitOccurrences(
+    openOccurrences.filter((item) => item.date === todayKey)
+  );
+  const upcomingOccurrences = openOccurrences.filter((item) => item.date > todayKey);
+  const upcomingItems = groupHabitOccurrences(upcomingOccurrences);
+  const upcomingCountByHabit = new Map<number, number>();
+  upcomingOccurrences.forEach((item) => {
+    if (item.type === 'habit') {
+      upcomingCountByHabit.set(item.id, (upcomingCountByHabit.get(item.id) ?? 0) + 1);
+    }
+  });
+  const overdueItems = useMemo(
+    () => getOverdueItems(records, completedKeys, currentDate),
+    [records, completedKeys, currentDate]
+  );
+  const dismissedKeys = useMemo(
+    () =>
+      new Set(
+        completions
+          .filter((completion) => completion.dismissed)
+          .map((completion) => occurrenceKey(completion.event_habit_id, completion.occurrence_date))
+      ),
+    [completions]
+  );
+  const isShownAsCompleted = (item: EventHabitOccurrence) =>
+    isCompleted(item) && !dismissedKeys.has(occurrenceKey(item.id, item.date));
+  const completedItems = groupHabitOccurrences(occurrences.filter(isShownAsCompleted));
+  const completedDatesByHabit = new Map<number, string[]>();
+  occurrences.forEach((item) => {
+    if (item.type === 'habit' && isShownAsCompleted(item)) {
+      completedDatesByHabit.set(item.id, [...(completedDatesByHabit.get(item.id) ?? []), item.date]);
+    }
+  });
+
+  const handleMarkComplete = async (item: EventHabitOccurrence, dates: string[] = [item.date]) => {
+    if (pendingKey) {
+      return;
+    }
+
+    const added = dates
+      .filter((date) => !completedKeys.has(occurrenceKey(item.id, date)))
+      .map((date) => ({ event_habit_id: item.id, occurrence_date: date, dismissed: false }));
+    setPendingKey(occurrenceKey(item.id, item.date));
+    setCompletions((current) => [...current, ...added]);
+    try {
+      await markEventHabitCompleteMany(item.id, dates);
+      setLoadError('');
+    } catch (error: unknown) {
+      console.error('Unable to mark item complete:', error);
+      setCompletions((current) => current.filter((entry) => !added.includes(entry)));
+      setLoadError(`Unable to mark "${item.title}" complete.`);
+    } finally {
+      setPendingKey(null);
+    }
+  };
+
+  const handleRemoveCompleted = async (item: EventHabitOccurrence) => {
+    if (pendingKey) {
+      return;
+    }
+
+    const dates =
+      item.type === 'habit' ? (completedDatesByHabit.get(item.id) ?? [item.date]) : [item.date];
+    const keys = new Set(dates.map((date) => occurrenceKey(item.id, date)));
+    const previous = completions;
+    setPendingKey(occurrenceKey(item.id, item.date));
+    setCompletions((current) =>
+      current.map((entry) =>
+        keys.has(occurrenceKey(entry.event_habit_id, entry.occurrence_date))
+          ? { ...entry, dismissed: true }
+          : entry
+      )
+    );
+    try {
+      await dismissEventHabitCompletions(item.id, dates);
+      setLoadError('');
+    } catch (error: unknown) {
+      console.error('Unable to remove completed item:', error);
+      setCompletions(previous);
+      setLoadError(`Unable to remove "${item.title}" from Completed.`);
+    } finally {
+      setPendingKey(null);
+    }
+  };
 
   const handleNotificationPress = () => {
     setNotificationsVisible(true);
@@ -208,11 +313,12 @@ export default function HomePage() {
               {todayItems.length ? (
                 todayItems.map((item) => (
                   <ScheduledItem
-                    key={`${item.id}-${item.date}`}
+                    key={`today-${itemKey(item)}`}
                     item={item}
-                    pointsAwarded={completionPoints[`${item.id}-${item.date}`]}
-                    isCompleting={Boolean(pendingCompletions[`${item.id}-${item.date}`])}
-                    onComplete={() => void handleCompleteOccurrence(item)}
+                    todayKey={todayKey}
+                    schedule={scheduleFor(item)}
+                    disabled={pendingKey !== null}
+                    onMarkComplete={() => void handleMarkComplete(item)}
                   />
                 ))
               ) : (
@@ -225,15 +331,60 @@ export default function HomePage() {
               {upcomingItems.length ? (
                 upcomingItems.map((item) => (
                   <ScheduledItem
-                    key={`${item.id}-${item.date}`}
+                    key={`upcoming-${itemKey(item)}`}
                     item={item}
-                    pointsAwarded={completionPoints[`${item.id}-${item.date}`]}
-                    isCompleting={Boolean(pendingCompletions[`${item.id}-${item.date}`])}
-                    onComplete={() => void handleCompleteOccurrence(item)}
+                    todayKey={todayKey}
+                    schedule={scheduleFor(item)}
+                    upcomingCount={upcomingCountByHabit.get(item.id)}
+                    disabled={pendingKey !== null}
+                    onMarkComplete={
+                      item.type === 'event' ? () => void handleMarkComplete(item) : undefined
+                    }
                   />
                 ))
               ) : (
                 <Text style={styles.emptyText}>Nothing else scheduled this week.</Text>
+              )}
+            </View>
+
+            <View style={styles.section}>
+              <Text style={[styles.sectionTitle, styles.overdueTitle]}>Overdue</Text>
+              {overdueItems.length ? (
+                overdueItems.map((overdue) => (
+                  <ScheduledItem
+                    key={`overdue-${overdueItemKey(overdue)}`}
+                    item={overdue.occurrence}
+                    overdue={overdue}
+                    disabled={pendingKey !== null}
+                    onMarkComplete={() =>
+                      void handleMarkComplete(
+                        overdue.occurrence,
+                        overdue.kind === 'habit' ? overdue.missedDates : undefined
+                      )
+                    }
+                  />
+                ))
+              ) : (
+                <Text style={styles.emptyText}>Nothing overdue :)</Text>
+              )}
+            </View>
+
+            <View style={styles.section}>
+              <Text style={[styles.sectionTitle, styles.completedTitle]}>Completed</Text>
+              {completedItems.length ? (
+                completedItems.map((item) => (
+                  <ScheduledItem
+                    key={`completed-${itemKey(item)}`}
+                    item={item}
+                    todayKey={todayKey}
+                    completed
+                    completedDates={completedDatesByHabit.get(item.id)}
+                    disabled={pendingKey !== null}
+                    onRemove={() => void handleRemoveCompleted(item)}
+                  />
+                ))
+              ) : (
+                <Text style={styles.emptyText}>Nothing completed yet.</Text>
               )}
             </View>
 
@@ -354,54 +505,141 @@ export default function HomePage() {
 
 function ScheduledItem({
   item,
-  pointsAwarded,
-  isCompleting,
-  onComplete,
+  completed = false,
+  overdue,
+  todayKey,
+  schedule,
+  completedDates,
+  upcomingCount,
+  disabled = false,
+  onMarkComplete,
+  onRemove,
 }: {
+  onRemove?: () => void;
+  upcomingCount?: number;
   item: EventHabitOccurrence;
-  pointsAwarded?: number;
-  isCompleting: boolean;
-  onComplete: () => void;
+  completed?: boolean;
+  overdue?: OverdueItem;
+  todayKey?: string;
+  schedule?: string;
+  completedDates?: string[];
+  disabled?: boolean;
+  onMarkComplete?: () => void;
 }) {
-  const isComplete = pointsAwarded !== undefined;
-  const isFuture = item.date > formatDate(new Date());
+  const missedCount = overdue?.kind === 'habit' ? overdue.missedDates.length : 0;
 
   return (
-    <View style={styles.taskCard}>
+    <View
+      style={[styles.taskCard, completed && styles.completedCard, overdue && styles.overdueCard]}
+    >
       <View style={styles.taskRow}>
         <View style={styles.itemCopy}>
           <Text style={styles.taskText}>{item.title}</Text>
-          <Text style={styles.itemMeta}>
-            {item.type === 'event' ? 'Event' : 'Habit'}
-            {item.time ? ` · ${item.time}` : ''}
-          </Text>
-          <Text style={styles.itemReward}>
-            {isComplete
-              ? `Completed · +${pointsAwarded} points`
-              : `Level ${item.importance} · ${IMPORTANCE_POINTS[item.importance]} points`}
-          </Text>
+          {overdue?.kind === 'habit' ? (
+            <>
+              <Text style={styles.overdueMeta}>
+                Habit overdue by {missedCount} {missedCount === 1 ? 'day' : 'days'}
+              </Text>
+              <Text style={styles.itemMeta}>
+                Last missed {formatShortDate(item.date)}
+                {item.time ? ` · ${item.time}` : ''}
+              </Text>
+            </>
+          ) : overdue ? (
+            <Text style={styles.overdueMeta}>
+              Overdue · {formatShortDate(item.date)}
+              {item.time ? ` · ${item.time}` : ''}
+            </Text>
+          ) : item.type === 'habit' && completed && completedDates?.length ? (
+            <Text style={styles.completedMeta}>
+              Completed {completedDates.map((date) => formatDayLabel(date, todayKey)).join(', ')}
+            </Text>
+          ) : item.type === 'habit' && schedule ? (
+            <>
+              <Text style={styles.itemMeta}>{schedule}</Text>
+              <Text style={styles.nextMeta}>
+                Next: {formatDayLabel(item.date, todayKey)}
+                {item.time ? ` · ${item.time}` : ''}
+              </Text>
+              {upcomingCount && upcomingCount > 1 ? (
+                <Text style={styles.nextMeta}>
+                  {upcomingCount - 1} more {upcomingCount - 1 === 1 ? 'day' : 'days'} this week
+                </Text>
+              ) : null}
+            </>
+          ) : (
+            <Text style={styles.itemMeta}>
+              {item.type === 'event' ? 'Event' : 'Habit'}
+              {completed ? ` · ${formatShortDate(item.date)}` : ''}
+              {item.time ? ` · ${item.time}` : ''}
+            </Text>
+          )}
         </View>
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityLabel={`Complete ${item.title}`}
-          accessibilityState={{ checked: isComplete, disabled: isComplete || isFuture || isCompleting }}
-          disabled={isComplete || isFuture || isCompleting}
-          onPress={onComplete}
-          style={[
-            styles.completionCheckbox,
-            isComplete && styles.completedCheckbox,
-            (isFuture || isCompleting) && styles.disabledCheckbox,
-          ]}
-        >
-          <Text style={[styles.completionCheck, isComplete && styles.checkedMark]}>
-            {isComplete ? '✓' : ''}
-          </Text>
-        </Pressable>
+        {completed ? (
+          <Text style={styles.completedBadge}>✓ Completed</Text>
+        ) : onMarkComplete ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Mark ${item.title} complete`}
+            disabled={disabled}
+            onPress={onMarkComplete}
+            style={({ pressed }) => [
+              styles.completeButton,
+              pressed && styles.completeButtonPressed,
+              disabled && styles.completeButtonDisabled,
+            ]}
+          >
+            <Text style={styles.completeButtonText}>Mark Complete</Text>
+          </Pressable>
+        ) : null}
       </View>
       {item.details ? <Text style={styles.taskDetailText}>{item.details}</Text> : null}
       {item.location ? <Text style={styles.taskDetailText}>{item.location}</Text> : null}
+      {completed && onRemove ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Remove ${item.title} from Completed`}
+          disabled={disabled}
+          onPress={onRemove}
+          style={({ pressed }) => [
+            styles.removeButton,
+            pressed && styles.removeButtonPressed,
+            disabled && styles.completeButtonDisabled,
+          ]}
+        >
+          <Text style={styles.removeButtonText}>Remove from Completed</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
+}
+
+function itemKey(item: EventHabitOccurrence) {
+  return item.type === 'habit' ? `habit-${item.id}` : occurrenceKey(item.id, item.date);
+}
+
+function formatDayLabel(date: string, todayKey?: string) {
+  return date === todayKey ? 'Today' : formatShortDate(date);
+}
+
+function overdueItemKey(overdue: OverdueItem) {
+  return overdue.kind === 'habit'
+    ? `habit-${overdue.occurrence.id}`
+    : occurrenceKey(overdue.occurrence.id, overdue.occurrence.date);
+}
+
+function parseDateKey(value: string) {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function formatShortDate(value: string) {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 function formatDate(date: Date) {
@@ -491,6 +729,86 @@ const styles = StyleSheet.create({
     borderColor: '#e5e7eb',
     borderRadius: 12,
     backgroundColor: '#f9fafb',
+  },
+  completedTitle: {
+    color: '#15803d',
+  },
+  completedCard: {
+    borderColor: '#86efac',
+    borderLeftWidth: 4,
+    borderLeftColor: '#16a34a',
+    backgroundColor: '#f0fdf4',
+  },
+  removeButton: {
+    alignSelf: 'flex-end',
+    marginHorizontal: 14,
+    marginBottom: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#86efac',
+    borderRadius: 8,
+    backgroundColor: '#ffffff',
+  },
+  removeButtonPressed: {
+    backgroundColor: '#dcfce7',
+  },
+  removeButtonText: {
+    color: '#15803d',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  nextMeta: {
+    marginTop: 2,
+    color: '#6b7280',
+    fontSize: 13,
+  },
+  completedMeta: {
+    color: '#15803d',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  overdueTitle: {
+    color: '#b91c1c',
+  },
+  overdueCard: {
+    borderColor: '#fca5a5',
+    borderLeftWidth: 4,
+    borderLeftColor: '#dc2626',
+    backgroundColor: '#fef2f2',
+  },
+  overdueMeta: {
+    color: '#b91c1c',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  completedBadge: {
+    alignSelf: 'center',
+    marginLeft: 12,
+    color: '#15803d',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  completeButton: {
+    alignSelf: 'center',
+    marginLeft: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1.5,
+    borderColor: '#16a34a',
+    borderRadius: 8,
+    backgroundColor: '#ffffff',
+  },
+  completeButtonPressed: {
+    backgroundColor: '#dcfce7',
+  },
+  completeButtonDisabled: {
+    opacity: 0.5,
+  },
+  completeButtonText: {
+    color: '#15803d',
+    fontSize: 13,
+    fontWeight: '700',
   },
   itemCopy: { flex: 1 },
   taskText: {
