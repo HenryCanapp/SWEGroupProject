@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { type Href, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { BottomRibbon } from '@/components/bottom-ribbon';
+import { useEventHabitPageState } from '@/components/event-habit-state';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { ScreenSwipe } from '@/components/screen-swipe';
 import {
@@ -43,6 +44,7 @@ import type { EventHabitOccurrence, OverdueItem } from '@/lib/event-habit-occurr
 const CLOCK_REFRESH_MS = 60 * 1000;
 
 export default function HomePage() {
+  const { openEditor } = useEventHabitPageState();
   const [records, setRecords] = useState<EventHabitRecord[]>([]);
   const [completions, setCompletions] = useState<EventHabitCompletion[]>([]);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
@@ -398,7 +400,10 @@ export default function HomePage() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Go to Events + Habits"
-              onPress={() => router.push('/events_and_habits' as Href)}
+              onPress={() => {
+                openEditor();
+                router.push('/events_and_habits' as Href);
+              }}
               style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
             >
               <Text style={styles.addIcon}>+</Text>

@@ -262,6 +262,20 @@ export async function updateEventHabit(id: number, input: EventHabitInput) {
   checkError(error);
 }
 
+export async function deleteEventHabit(id: number) {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error('Cannot delete an event or habit without a logged-in user.');
+  }
+
+  const { error } = await supabase
+    .from('events_habits')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', user.id);
+  checkError(error);
+}
+
 export async function getEventHabits(): Promise<EventHabitRecord[]> {
   const user = await getCurrentUser();
   if (!user) {
