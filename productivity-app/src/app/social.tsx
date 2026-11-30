@@ -261,7 +261,8 @@ export default function SocialPage() {
                 onPress={openAddFriend}
                 style={({ pressed }) => [styles.addFriendIconButton, pressed && styles.pressed]}
               >
-                <Text style={styles.addFriendIcon}>+</Text>
+                <View style={styles.addFriendIconHorizontal} />
+                <View style={styles.addFriendIconVertical} />
               </Pressable>
             </View>
 
@@ -747,11 +748,19 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     backgroundColor: '#111827',
   },
-  addFriendIcon: {
-    color: '#ffffff',
-    fontSize: 30,
-    lineHeight: 34,
-    fontWeight: '400',
+  addFriendIconHorizontal: {
+    position: 'absolute',
+    width: 18,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: '#ffffff',
+  },
+  addFriendIconVertical: {
+    position: 'absolute',
+    width: 2,
+    height: 18,
+    borderRadius: 1,
+    backgroundColor: '#ffffff',
   },
   title: {
     color: '#111827',
@@ -830,7 +839,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderTopWidth: 0,
     marginVertical: 4,
-    paddingHorizontal: 10,
   },
   rank: {
     width: 14,
