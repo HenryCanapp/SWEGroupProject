@@ -192,8 +192,8 @@ grant execute on function public.complete_event_habit_occurrence(bigint, date, b
 grant execute on function public.get_event_habit_completions(date, date) to authenticated;
 
 grant select, insert, update on public.profiles to authenticated;
-grant select, insert on public.tasks to authenticated;
-grant select, insert, update on public.events_habits to authenticated;
+grant select, insert, delete on public.tasks to authenticated;
+grant select, insert, update, delete on public.events_habits to authenticated;
 grant usage, select on sequence public.tasks_id_seq, public.events_habits_id_seq to authenticated;
 
 drop policy if exists "Users can read their profile" on public.profiles;
@@ -214,6 +214,9 @@ create policy "Users can read their tasks" on public.tasks
 drop policy if exists "Users can create their tasks" on public.tasks;
 create policy "Users can create their tasks" on public.tasks
   for insert to authenticated with check ((select auth.uid()) = user_id);
+drop policy if exists "Users can delete their tasks" on public.tasks;
+create policy "Users can delete their tasks" on public.tasks
+  for delete to authenticated using ((select auth.uid()) = user_id);
 
 drop policy if exists "Users can read their events and habits" on public.events_habits;
 create policy "Users can read their events and habits" on public.events_habits
@@ -226,6 +229,9 @@ create policy "Users can update their events and habits" on public.events_habits
   for update to authenticated
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
+drop policy if exists "Users can delete their events and habits" on public.events_habits;
+create policy "Users can delete their events and habits" on public.events_habits
+  for delete to authenticated using ((select auth.uid()) = user_id);
 
 create or replace function public.create_profile_for_new_user()
 returns trigger

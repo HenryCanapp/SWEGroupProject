@@ -238,6 +238,20 @@ export async function getTasks() {
   return data ?? [];
 }
 
+export async function deleteTask(id: number) {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error('Cannot delete a task without a logged-in user.');
+  }
+
+  const { error } = await supabase
+    .from('tasks')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', user.id);
+  checkError(error);
+}
+
 export async function getEventHabitPointsCompletions(
   startDate: string,
   endDate: string
